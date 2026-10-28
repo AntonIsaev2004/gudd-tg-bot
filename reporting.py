@@ -79,10 +79,10 @@ def _count(value, singular, few, many):
 
 def _report_html(period, views_count, visitors_count, properties, visitors):
     property_rows = []
-    for _item_id, title, views, people in properties:
+    for _item_id, address, views, people in properties:
         property_rows.append(
             '<tr>'
-            f'<td style="padding:9px 6px;border-bottom:1px solid #e5e7eb;word-break:break-word;">{html.escape(title)}</td>'
+            f'<td style="padding:9px 6px;border-bottom:1px solid #e5e7eb;word-break:break-word;">{html.escape(address)}</td>'
             f'<td align="right" style="padding:9px 6px;border-bottom:1px solid #e5e7eb;">{views}</td>'
             f'<td align="right" style="padding:9px 6px;border-bottom:1px solid #e5e7eb;">{people}</td>'
             '</tr>'
@@ -93,7 +93,7 @@ def _report_html(period, views_count, visitors_count, properties, visitors):
         visitors_by_property.setdefault(visitor["property_id"], []).append(visitor)
 
     visitor_tables = []
-    for item_id, title, _views, _people in properties:
+    for item_id, address, _views, _people in properties:
         group = visitors_by_property.get(item_id)
         if not group:
             continue
@@ -122,7 +122,7 @@ def _report_html(period, views_count, visitors_count, properties, visitors):
                 '</tr>'
             )
         visitor_tables.append(
-            f'<h3 style="margin:18px 0 7px;font-size:16px;">{html.escape(title)}</h3>'
+            f'<h3 style="margin:18px 0 7px;font-size:16px;">{html.escape(address)}</h3>'
             '<table width="100%" cellpadding="0" cellspacing="0" '
             'style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:13px;">'
             '<thead><tr style="background:#f3f4f6;">'
@@ -144,7 +144,7 @@ def _report_html(period, views_count, visitors_count, properties, visitors):
         '<h2 style="margin:22px 0 8px;font-size:18px;">Объекты</h2>'
         '<table width="100%" cellpadding="0" cellspacing="0" style="width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px;">'
         '<thead><tr style="background:#f3f4f6;">'
-        '<th scope="col" align="left" width="68%" style="padding:9px 6px;">Объект</th>'
+        '<th scope="col" align="left" width="68%" style="padding:9px 6px;">Адрес</th>'
         '<th scope="col" align="right" width="16%" style="padding:9px 6px;">Просм.</th>'
         '<th scope="col" align="right" width="16%" style="padding:9px 6px;">Люди</th>'
         '</tr></thead><tbody>'
@@ -161,7 +161,7 @@ def report_content(db, start_local, end_local):
     end_utc = _utc_db_time(end_local)
     properties, visits = db.report_data(start_utc, end_utc)
 
-    titles = {row["id"]: _one_line(row["title"] or row["location"]) for row in properties}
+    addresses = {row["id"]: _one_line(row["location"]) for row in properties}
     by_property = {row["id"]: [] for row in properties}
     by_visitor = {}
     for row in visits:
@@ -186,10 +186,10 @@ def report_content(db, start_local, end_local):
     property_summaries = []
     for item_id, rows in by_property.items():
         visitor_count = len({row["telegram_id"] for row in rows})
-        title = titles.get(item_id, "(объект удалён)")
-        property_summaries.append((item_id, title, len(rows), visitor_count))
+        address = addresses.get(item_id, "(объект удалён)")
+        property_summaries.append((item_id, address, len(rows), visitor_count))
         lines.append(
-            f"{title}: "
+            f"{address}: "
             f"{_count(len(rows), 'просмотр', 'просмотра', 'просмотров')}, "
             f"{_count(visitor_count, 'посетитель', 'посетителя', 'посетителей')}"
         )
@@ -212,10 +212,10 @@ def report_content(db, start_local, end_local):
         })
     if not visitor_summaries:
         lines.append("За период просмотров не было.")
-    for item_id, title, _views, _people in property_summaries:
+    for item_id, address, _views, _people in property_summaries:
         group = [visitor for visitor in visitor_summaries if visitor["property_id"] == item_id]
         if group:
-            lines.append(f"{title}:")
+            lines.append(f"{address}:")
             for visitor in group:
                 nickname = f"@{visitor['username']}" if visitor["username"] else "ник не указан"
                 lines.append(

@@ -20,10 +20,10 @@ class ReportingTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.path = Path(self.temp.name) / "gudd.sqlite3"
         self.db = CatalogDB(self.path)
-        for title, price in (("Офис первый", 70_100), ("Офис второй", 90_000)):
+        for number, (title, price) in enumerate((("Офис первый", 70_100), ("Офис второй", 90_000)), start=1):
             self.db.create_property({
                 "title": title, "price": price, "area": 50,
-                "location": "Москва", "rooms": "Офис", "teaser": "",
+                "location": f"Москва, Лесная, {number}", "rooms": "Офис", "teaser": "",
                 "description": "Помещение в аренду", "features": [],
             }, ["photo"])
         self.db.upsert_user({"id": 100, "username": "buyer", "first_name": "Иван", "last_name": "Иванов"})
@@ -55,8 +55,12 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("01.10 10:00–05.10.2026 10:00", subject)
         self.assertIn("Просмотров объектов: 3", body)
         self.assertIn("Уникальных посетителей: 1", body)
-        self.assertIn("Офис первый: 2 просмотра, 1 посетитель", body)
-        self.assertIn("Офис первый:\n  Иван Иванов · @buyer", body)
+        self.assertIn("Москва, Лесная, 1: 2 просмотра, 1 посетитель", body)
+        self.assertIn("Москва, Лесная, 1:\n  Иван Иванов · @buyer", body)
+        self.assertIn("Москва, Лесная, 1", html_body)
+        self.assertIn("Москва, Лесная, 2", body + html_body)
+        self.assertNotIn("Офис первый", body + html_body)
+        self.assertNotIn("Офис второй", body + html_body)
         self.assertNotRegex(body, r"(?m)^#\d+\b")
         self.assertNotIn("телефон", body)
         self.assertNotIn("Telegram ID", body)
@@ -83,8 +87,8 @@ class ReportingTests(unittest.TestCase):
             datetime(2026, 10, 5, 10, tzinfo=MOSCOW),
         )
         visitors_html = html_body.split('>Посетители по объектам</h2>', 1)[1]
-        first_property = visitors_html.split('>Офис второй</h3>', 1)[0]
-        self.assertEqual(first_property.count('>Офис первый</h3>'), 1)
+        first_property = visitors_html.split('>Москва, Лесная, 2</h3>', 1)[0]
+        self.assertEqual(first_property.count('>Москва, Лесная, 1</h3>'), 1)
         self.assertEqual(first_property.count('<table'), 1)
         self.assertEqual(first_property.count('<tr>'), 2)
         self.assertIn('href="https://t.me/buyer"', first_property)
@@ -92,11 +96,11 @@ class ReportingTests(unittest.TestCase):
         self.assertIn('>2</td>', first_property)
         self.assertIn('02.10 16:00', first_property)
         self.assertNotIn('02.10.2026 16:00', first_property)
-        self.assertIn("Офис первый:\n  Иван Иванов", body)
+        self.assertIn("Москва, Лесная, 1:\n  Иван Иванов", body)
         self.assertIn("\n  Анна · @guest", body)
 
     def test_html_escapes_card_and_profile_text_and_handles_missing_nick(self):
-        self.db.update_property(1, "title", "Дом <у реки>")
+        self.db.update_property(1, "location", "Москва, <Лесная>, 1 & 2")
         self.db.upsert_user({
             "id": 100, "username": 'buyer"><img src=x>',
             "first_name": "<Иван>", "last_name": "Иванов",
@@ -104,7 +108,7 @@ class ReportingTests(unittest.TestCase):
         start = datetime(2026, 10, 1, 10, tzinfo=MOSCOW)
         monday = datetime(2026, 10, 5, 10, tzinfo=MOSCOW)
         _, _, html_body = report_content(self.db, start, monday)
-        self.assertIn("Дом &lt;у реки&gt;", html_body)
+        self.assertIn("Москва, &lt;Лесная&gt;, 1 &amp; 2", html_body)
         self.assertIn("&lt;Иван&gt;", html_body)
         self.assertNotIn("<img", html_body)
         self.assertNotIn("https://t.me/buyer", html_body)
