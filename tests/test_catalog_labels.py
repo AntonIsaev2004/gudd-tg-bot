@@ -23,7 +23,8 @@ class CatalogLabelTests(unittest.TestCase):
         self.temp.cleanup()
 
     def legacy_database(self):
-        with patch.object(CatalogDB, "_migrate_button_texts", return_value=None):
+        with patch.object(CatalogDB, "_migrate_button_texts", return_value=None), \
+                patch.object(CatalogDB, "_migrate_visibility", return_value=None):
             db = CatalogDB(self.path)
         batch_id, items = validated_catalog()
         with db.conn:
@@ -62,6 +63,8 @@ class CatalogLabelTests(unittest.TestCase):
             for row in after["properties"]:
                 self.assertTrue(row.pop("rent_button_text"))
                 self.assertTrue(row.pop("sale_button_text"))
+                self.assertEqual(row.pop("rent_enabled"), row["is_active"])
+                self.assertEqual(row.pop("sale_enabled"), row["is_active"])
             self.assertEqual(before, after)
             self.assertEqual(db.import_catalog(batch_id, items), (False, 0))
             db.apply_button_text_defaults(batch_id, items)
@@ -79,7 +82,7 @@ class CatalogLabelTests(unittest.TestCase):
             self.assertIn(f"📍 {item.location}", caption)
             self.assertEqual(caption.count(item.location), 1)
             self.assertEqual(db.conn.execute("PRAGMA foreign_key_check").fetchall(), [])
-            self.assertEqual(db.conn.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(db.conn.execute("PRAGMA user_version").fetchone()[0], 9)
             db.update_property(1, "rent_button_text", "Своя кнопка аренды")
             db.update_property(1, "price", "99 тыс.")
             db.update_property(1, "location", "Новый полный адрес")
@@ -222,6 +225,7 @@ class CatalogLabelTests(unittest.TestCase):
             admin.handle_message(message(42, photo="photo"))
             self.assertEqual(admin.draft_property(admin.states[42]).title, "")
             admin.handle_message(message(42, "/done"))
+            admin.handle_callback(callback(42, f"adm:publish:{admin.states[42].token}:both"))
             admin.handle_callback(callback(42, f"adm:save:{admin.states[42].token}"))
             self.assertEqual(db.list_properties()[0].title, "")
             for field in ("price", "sale_price", "location", "description", "rent_button_text", "sale_button_text"):

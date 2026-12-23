@@ -16,12 +16,15 @@ from storage import CatalogDB
 class TextPriceTests(unittest.TestCase):
     def numeric_database(self, path):
         with patch.object(CatalogDB, "_migrate_text_prices", return_value=None), \
-                patch.object(CatalogDB, "_migrate_button_texts", return_value=None):
+                patch.object(CatalogDB, "_migrate_button_texts", return_value=None), \
+                patch.object(CatalogDB, "_migrate_visibility", return_value=None):
             db = CatalogDB(path)
         # Современные методы наполнения используют подписи; типы цен остаются из v6.
         with db.conn:
             db.conn.execute("ALTER TABLE properties ADD COLUMN rent_button_text TEXT NOT NULL DEFAULT ''")
             db.conn.execute("ALTER TABLE properties ADD COLUMN sale_button_text TEXT NOT NULL DEFAULT ''")
+            db.conn.execute("ALTER TABLE properties ADD COLUMN rent_enabled INTEGER NOT NULL DEFAULT 1")
+            db.conn.execute("ALTER TABLE properties ADD COLUMN sale_enabled INTEGER NOT NULL DEFAULT 1")
         batch_id, items = validated_catalog()
         db.import_catalog(batch_id, items)
         db.upsert_user({"id": 100, "first_name": "Посетитель"})

@@ -3,6 +3,9 @@
 import json
 import sqlite3
 import re
+import uuid
+from datetime import datetime, timezone
+from contextlib import closing
 from pathlib import Path
 
 from models import Property
@@ -11,14 +14,21 @@ from field_input import OPTIONAL_TEXT_FIELDS, is_skip_command
 from card_header import CardHeader, DEFAULT_HEADER, DEFAULT_HEADER_TEXT, LEGACY_HEADER_TEXT
 
 
+VISIBILITY_COLUMNS = {"rent": "rent_enabled", "sale": "sale_enabled"}
+
+
 class CatalogDB:
     def __init__(self, path):
         db_path = Path(path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
+        existed = db_path.is_file() and db_path.stat().st_size > 0
+        self.migration_backup_path = None
         self.conn = sqlite3.connect(str(db_path))
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         try:
+            if existed and self.conn.execute("PRAGMA user_version").fetchone()[0] < 9:
+                self._backup_before_upgrade(db_path)
             self._initialize()
         except Exception:
             self.conn.close()
@@ -26,6 +36,21 @@ class CatalogDB:
 
     def close(self):
         self.conn.close()
+
+    def _backup_before_upgrade(self, db_path):
+        """SQLite backup учитывает WAL; неполная копия не остаётся при ошибке."""
+        directory = db_path.parent / "backups"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        destination = directory / f"{db_path.stem}.before-v9.{stamp}.{uuid.uuid4().hex[:8]}.sqlite3"
+        try:
+            with closing(sqlite3.connect(str(destination))) as backup:
+                destination.chmod(0o600)
+                self.conn.backup(backup)
+        except Exception:
+            destination.unlink(missing_ok=True)
+            raise
+        self.migration_backup_path = destination
 
     def has_card_header(self):
         return self.conn.execute("SELECT 1 FROM bot_settings WHERE key = 'card_header'").fetchone() is not None
@@ -167,8 +192,23 @@ class CatalogDB:
             self._migrate_text_prices()
         if version < 8:
             self._migrate_button_texts()
+        if version < 9:
+            self._migrate_visibility()
         self._clean_skipped_optional_fields()
         self._migrate_default_contact_text()
+
+    def _migrate_visibility(self):
+        """Добавляет независимый показ в разделах, не меняя карточки и историю."""
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(properties)")}
+            for column in VISIBILITY_COLUMNS.values():
+                if column not in columns:
+                    self.conn.execute(
+                        f"ALTER TABLE properties ADD COLUMN {column} INTEGER NOT NULL DEFAULT 1 CHECK ({column} IN (0, 1))"
+                    )
+                    self.conn.execute(f"UPDATE properties SET {column} = is_active")
+            self.conn.execute("PRAGMA user_version = 9")
 
     def _migrate_default_contact_text(self):
         """Один раз сокращает прежний стандартный контакт, сохраняя логотип и ручные правки."""
@@ -289,18 +329,29 @@ class CatalogDB:
             tuple(json.loads(row["features_json"])), tuple(photo["media"] for photo in photos),
             sale_price=row["sale_price"],
             rent_button_text=row["rent_button_text"], sale_button_text=row["sale_button_text"],
+            rent_enabled=bool(row["rent_enabled"]), sale_enabled=bool(row["sale_enabled"]),
         )
 
-    def list_properties(self, active_only=True):
-        where = "WHERE is_active = 1" if active_only else ""
+    @staticmethod
+    def _visibility_filter(mode):
+        if mode is None:
+            return "is_active = 1"
+        if mode not in VISIBILITY_COLUMNS:
+            raise ValueError("Неизвестный раздел каталога")
+        return f"is_active = 1 AND {VISIBILITY_COLUMNS[mode]} = 1"
+
+    def list_properties(self, active_only=True, *, mode=None):
+        condition = self._visibility_filter(mode)
+        where = f"WHERE {condition}" if active_only else ""
         rows = self.conn.execute(
             f"SELECT * FROM properties {where} ORDER BY sort_order, id"
         ).fetchall()
         return [self._property_from_row(row) for row in rows]
 
-    def get_property(self, item_id, active_only=True):
+    def get_property(self, item_id, active_only=True, *, mode=None):
+        condition = self._visibility_filter(mode)
         row = self.conn.execute(
-            "SELECT * FROM properties WHERE id = ? AND (? = 0 OR is_active = 1)",
+            f"SELECT * FROM properties WHERE id = ? AND (? = 0 OR ({condition}))",
             (item_id, int(active_only)),
         ).fetchone()
         return self._property_from_row(row) if row else None
@@ -310,18 +361,21 @@ class CatalogDB:
         return bool(row[0]) if row else False
 
     def create_property(self, values, photos):
+        rent_enabled = int(bool(values.get("rent_enabled", True)))
+        sale_enabled = int(bool(values.get("sale_enabled", True)))
         with self.conn:
             order = self.conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM properties").fetchone()[0]
             cursor = self.conn.execute(
                 """INSERT INTO properties
                    (title, price, area, location, rooms, teaser, description, features_json, sort_order, sale_price,
-                    rent_button_text, sale_button_text)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    rent_button_text, sale_button_text, rent_enabled, sale_enabled, is_active)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (values["title"], values["price"], values["area"], values["location"],
                  values["rooms"], values["teaser"], values["description"],
                  json.dumps(values["features"], ensure_ascii=False), order, values.get("sale_price"),
                  values.get("rent_button_text") or initial_button_text(values.get("button_address", values["location"]), values["area"], values["price"]),
-                 values.get("sale_button_text") or initial_button_text(values.get("button_address", values["location"]), values["area"], values.get("sale_price"), mode="sale")),
+                 values.get("sale_button_text") or initial_button_text(values.get("button_address", values["location"]), values["area"], values.get("sale_price"), mode="sale"),
+                 rent_enabled, sale_enabled, int(bool(rent_enabled or sale_enabled))),
             )
             item_id = cursor.lastrowid
             self.conn.executemany(
@@ -466,9 +520,22 @@ class CatalogDB:
     def set_active(self, item_id, active):
         with self.conn:
             self.conn.execute(
-                "UPDATE properties SET is_active = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-                (int(active), item_id),
+                "UPDATE properties SET is_active = ?, rent_enabled = ?, sale_enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (int(active), int(active), int(active), item_id),
             )
+
+    def set_mode_active(self, item_id, mode, active):
+        if mode not in VISIBILITY_COLUMNS:
+            raise ValueError("Неизвестный раздел каталога")
+        column = VISIBILITY_COLUMNS[mode]
+        other = VISIBILITY_COLUMNS["sale" if mode == "rent" else "rent"]
+        value = int(bool(active))
+        with self.conn:
+            cursor = self.conn.execute(
+                f"UPDATE properties SET {column} = ?, is_active = (? OR {other}), updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (value, value, item_id),
+            )
+        return cursor.rowcount > 0
 
     def delete_property(self, item_id):
         with self.conn:

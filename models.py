@@ -19,6 +19,8 @@ class Property:
     sale_price: Optional[str] = None
     rent_button_text: str = ""
     sale_button_text: str = ""
+    rent_enabled: bool = True
+    sale_enabled: bool = True
 
     @property
     def display_name(self):

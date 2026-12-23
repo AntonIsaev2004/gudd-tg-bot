@@ -152,7 +152,7 @@ def home():
 
 def catalog(db: CatalogDB, mode: str = "rent"):
     rows = []
-    for item in db.list_properties():
+    for item in db.list_properties(mode=mode):
         label = item.sale_button_text if mode == "sale" else item.rent_button_text
         rows.append([button(label, f"show:{mode}:{item.id}")])
     text = "🏠 Объекты. " + ("Продажа" if mode == "sale" else "Аренда") + " (не пересылать)"
@@ -163,7 +163,7 @@ def catalog(db: CatalogDB, mode: str = "rent"):
 
 
 def detail_controls(db: CatalogDB, item: Property, mode: str = "rent"):
-    items = db.list_properties()
+    items = db.list_properties(mode=mode)
     index = next(i for i, candidate in enumerate(items) if candidate.id == item.id)
     rows = []
     if len(items) > 1:
@@ -334,7 +334,7 @@ def handle_callback(api: TelegramAPI, db: CatalogDB, admin: AdminPanel, query: d
             (len(parts) == 4 and parts[0] in ("show", "open") and all(part.isdigit() for part in parts[1:]))):
         item_id = int(parts[1])
     if item_id is not None and parts[0] != "back":
-        item = db.get_property(item_id)
+        item = db.get_property(item_id, mode=mode)
         if item is None:
             api.call("answerCallbackQuery", callback_query_id=query_id, text="Объект больше не доступен.", show_alert=True)
             return
@@ -439,6 +439,8 @@ def main():
         db = CatalogDB(db_path)
     except (OSError, sqlite3.Error):
         raise SystemExit(f"Не удалось открыть базу данных: {db_path}") from None
+    if db.migration_backup_path:
+        print(f"Резервная копия базы перед обновлением: {db.migration_backup_path}", flush=True)
     try:
         batch_id, items = validated_catalog()
         imported, _ = db.import_catalog(batch_id, items)

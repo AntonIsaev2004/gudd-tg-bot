@@ -129,9 +129,9 @@ class AdminPanel:
         if draft:
             state = self.states.get(chat_id)
             if state and state.mode == "confirm_create":
-                self._send(chat_id, "Карточка ещё не сохранена.", [
-                    [button("✅ Сохранить", f"adm:save:{state.token}"), button("❌ Отмена", "adm:cancel")]
-                ])
+                self._confirm_create(chat_id, state)
+            elif state and state.mode == "choose_visibility":
+                self._choose_visibility(chat_id, state)
             else:
                 self._next_create_prompt(chat_id, state)
         else:
@@ -148,6 +148,7 @@ class AdminPanel:
             tuple(values["features"]), tuple(state.photos),
             sale_price=values["sale_price"],
             rent_button_text=values["rent_button_text"], sale_button_text=values["sale_button_text"],
+            rent_enabled=values.get("rent_enabled", True), sale_enabled=values.get("sale_enabled", True),
         )
 
     def list_menu(self, chat_id):
@@ -173,7 +174,10 @@ class AdminPanel:
             [button("Описание", f"adm:field:{item_id}:description"), button("Особенности", f"adm:field:{item_id}:features")],
             [button("👁 Предпросмотр", f"adm:preview:{item_id}")],
             [button(f"🖼 Фото ({len(item.photos)})", f"adm:photos:{item_id}")],
-            [button("Показать" if not self.db.is_active(item_id) else "Скрыть", f"adm:toggle:{item_id}")],
+            [button("Скрыть из аренды" if item.rent_enabled else "Показать в аренде",
+                    f"adm:visibility:{item_id}:rent:{int(not item.rent_enabled)}")],
+            [button("Скрыть из продажи" if item.sale_enabled else "Показать в продаже",
+                    f"adm:visibility:{item_id}:sale:{int(not item.sale_enabled)}")],
             [button("↑ Выше", f"adm:up:{item_id}"), button("↓ Ниже", f"adm:down:{item_id}")],
             [button("🗑 Удалить объект", f"adm:delete:{item_id}")],
             [button("← Список", "adm:list")],
@@ -188,7 +192,8 @@ class AdminPanel:
             f"{amount} · {format(item.area, 'g').replace('.', ',')} м²\n"
             f"{sale}\n"
             f"📍 {html.escape(item.location)} · {html.escape(item.rooms)}\n"
-            f"Статус: {'показывается' if self.db.is_active(item_id) else 'скрыт'}\n\n"
+            f"Аренда: {'показывается' if item.rent_enabled else 'скрыта'}\n"
+            f"Продажа: {'показывается' if item.sale_enabled else 'скрыта'}\n\n"
             f"Кнопка аренды: {html.escape(item.rent_button_text)}\n"
             f"Кнопка продажи: {html.escape(item.sale_button_text)}\n\n"
             f"Кратко: {html.escape(item.teaser or '—')}\n"
@@ -233,6 +238,24 @@ class AdminPanel:
         else:
             rows = [[button("👁 Предпросмотр", f"adm:previewdraft:{state.token}")]] if state.photos else None
             self._send(chat_id, "Пришлите от 1 до 10 фотографий сообщениями. После последней отправьте /done.\n/cancel — отмена", rows)
+
+    def _choose_visibility(self, chat_id, state):
+        self._send(chat_id, "Где показывать новый объект? Карточка ещё не сохранена.\n/cancel — отмена", [
+            [button("Только аренда", f"adm:publish:{state.token}:rent")],
+            [button("Только продажа", f"adm:publish:{state.token}:sale")],
+            [button("Оба раздела", f"adm:publish:{state.token}:both")],
+            [button("👁 Предпросмотр", f"adm:previewdraft:{state.token}")],
+        ])
+
+    def _confirm_create(self, chat_id, state):
+        name = state.values["title"] or state.values["location"]
+        sections = "аренда и продажа" if state.values["rent_enabled"] and state.values["sale_enabled"] else (
+            "только аренда" if state.values["rent_enabled"] else "только продажа")
+        self._send(chat_id, f"Создать «{html.escape(name)}» с {len(state.photos)} фото?\nПоказывать: {sections}.", [
+            [button("👁 Предпросмотр", f"adm:previewdraft:{state.token}")],
+            [button("Изменить разделы", f"adm:choosevisibility:{state.token}")],
+            [button("✅ Сохранить", f"adm:save:{state.token}"), button("❌ Отмена", "adm:cancel")],
+        ])
 
     def handle_message(self, message):
         chat_id = message["chat"]["id"]
@@ -294,12 +317,8 @@ class AdminPanel:
                 if not state.photos:
                     self._send(chat_id, "Нужна хотя бы одна фотография.")
                     return True
-                state.mode = "confirm_create"
-                name = state.values["title"] or state.values["location"]
-                self._send(chat_id, f"Создать «{html.escape(name)}» с {len(state.photos)} фото?", [
-                    [button("👁 Предпросмотр", f"adm:previewdraft:{state.token}")],
-                    [button("✅ Сохранить", f"adm:save:{state.token}"), button("❌ Отмена", "adm:cancel")]
-                ])
+                state.mode = "choose_visibility"
+                self._choose_visibility(chat_id, state)
                 return True
             self._next_create_prompt(chat_id, state)
             return True
@@ -334,7 +353,10 @@ class AdminPanel:
                 return True
             self._send(chat_id, "Пришлите фотографию или /done для завершения.")
             return True
-        self._send(chat_id, "Нажмите «Сохранить» или «Отмена» под предыдущим сообщением.")
+        if state.mode == "choose_visibility":
+            self._choose_visibility(chat_id, state)
+        else:
+            self._send(chat_id, "Нажмите «Сохранить» или «Отмена» под предыдущим сообщением.")
         return True
 
     def handle_callback(self, query):
@@ -372,11 +394,28 @@ class AdminPanel:
             self.menu(chat_id)
         elif action == "previewdraft":
             state = self.states.get(chat_id)
-            if (state and state.mode in ("create", "confirm_create")
+            if (state and state.mode in ("create", "choose_visibility", "confirm_create")
                     and state.step == len(STEPS) and state.photos
                     and len(parts) in (3, 4) and parts[2] == state.token
                     and (len(parts) == 3 or parts[3] in ("rent", "sale"))):
                 self.preview_item(chat_id, self.draft_property(state), draft=True, mode=parts[3] if len(parts) == 4 else "rent")
+            else:
+                self._send(chat_id, "Черновик уже недоступен.")
+        elif action == "choosevisibility":
+            state = self.states.get(chat_id)
+            if state and state.mode == "confirm_create" and len(parts) == 3 and parts[2] == state.token:
+                state.mode = "choose_visibility"
+                self._choose_visibility(chat_id, state)
+            else:
+                self._send(chat_id, "Черновик уже недоступен.")
+        elif action == "publish":
+            state = self.states.get(chat_id)
+            if (state and state.mode == "choose_visibility" and len(parts) == 4
+                    and parts[2] == state.token and parts[3] in ("rent", "sale", "both")):
+                state.values["rent_enabled"] = parts[3] in ("rent", "both")
+                state.values["sale_enabled"] = parts[3] in ("sale", "both")
+                state.mode = "confirm_create"
+                self._confirm_create(chat_id, state)
             else:
                 self._send(chat_id, "Черновик уже недоступен.")
         elif action == "save":
@@ -386,6 +425,8 @@ class AdminPanel:
                 self.states.pop(chat_id, None)
                 self._send(chat_id, f"Объект #{item_id} создан.")
                 self.edit_menu(chat_id, item_id)
+            elif state and state.mode == "choose_visibility" and len(parts) == 3 and parts[2] == state.token:
+                self._choose_visibility(chat_id, state)
             else:
                 self._send(chat_id, "Эта операция уже завершена.")
         elif item_id is None:
@@ -435,8 +476,12 @@ class AdminPanel:
         elif action == "confirmphotodel" and len(parts) == 4 and parts[3].isdigit():
             self.db.remove_photo(item_id, int(parts[3]))
             self.photo_menu(chat_id, item_id)
+        elif (action == "visibility" and len(parts) == 5
+              and parts[3] in ("rent", "sale") and parts[4] in ("0", "1")):
+            self.db.set_mode_active(item_id, parts[3], parts[4] == "1")
+            self.edit_menu(chat_id, item_id)
         elif action == "toggle":
-            self.db.set_active(item_id, not self.db.is_active(item_id))
+            self._send(chat_id, "Эта кнопка устарела. Теперь аренду и продажу можно скрывать отдельно:")
             self.edit_menu(chat_id, item_id)
         elif action in ("up", "down"):
             self.db.move_property(item_id, -1 if action == "up" else 1)

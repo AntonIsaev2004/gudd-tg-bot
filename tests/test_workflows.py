@@ -136,7 +136,7 @@ class WorkflowTests(unittest.TestCase):
             row = old_db.conn.execute("SELECT username, phone_number, phone_shared_at FROM users").fetchone()
             self.assertEqual(row["username"], "old_user")
             self.assertIsNone(row["phone_number"])
-            self.assertEqual(old_db.conn.execute("PRAGMA user_version").fetchone()[0], 8)
+            self.assertEqual(old_db.conn.execute("PRAGMA user_version").fetchone()[0], 9)
             self.assertIn("phone_number", [row["name"] for row in old_db.conn.execute("PRAGMA table_info(user_events)")])
         finally:
             old_db.close()
@@ -153,7 +153,7 @@ class WorkflowTests(unittest.TestCase):
         item = self.db.get_property(1)
         self.assertEqual(item.features, ())
         self.assertNotIn("Часть изображений", bot.detail_caption(item))
-        self.assertEqual(self.db.conn.execute("PRAGMA user_version").fetchone()[0], 8)
+        self.assertEqual(self.db.conn.execute("PRAGMA user_version").fetchone()[0], 9)
 
     def test_admin_access_edit_hide_and_order(self):
         bot.handle_message(self.api, self.db, self.admin, message(43, "/admin"))
@@ -171,10 +171,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(self.db.get_property(1).area, 82.5)
         self.assertIn("82,5 м²", bot.detail_caption(self.db.get_property(1)))
         self.assertIn("36,3 м²", bot.catalog(self.db)[1]["inline_keyboard"][0][0]["text"])
-        bot.handle_callback(self.api, self.db, self.admin, callback(42, "adm:toggle:1"))
+        bot.handle_callback(self.api, self.db, self.admin, callback(42, "adm:visibility:1:rent:0"))
+        bot.handle_callback(self.api, self.db, self.admin, callback(42, "adm:visibility:1:sale:0"))
         self.assertIsNone(self.db.get_property(1))
         self.assertEqual(len(bot.catalog(self.db)[1]["inline_keyboard"]), 2)
-        bot.handle_callback(self.api, self.db, self.admin, callback(42, "adm:toggle:1"))
+        bot.handle_callback(self.api, self.db, self.admin, callback(42, "adm:visibility:1:rent:1"))
         bot.handle_callback(self.api, self.db, self.admin, callback(42, "adm:down:1"))
         self.assertEqual([item.id for item in self.db.list_properties()][:2], [2, 1])
 
@@ -192,6 +193,7 @@ class WorkflowTests(unittest.TestCase):
         bot.handle_message(self.api, self.db, self.admin, message(42, photo="file_2"))
         bot.handle_message(self.api, self.db, self.admin, message(42, "/done"))
         save_token = self.admin.states[42].token
+        bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:publish:{save_token}:both"))
         bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:save:{save_token}"))
         item_id = max(item.id for item in self.db.list_properties(active_only=False))
         bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:save:{save_token}"))
@@ -241,6 +243,7 @@ class WorkflowTests(unittest.TestCase):
 
         bot.handle_message(self.api, self.db, self.admin, message(42, photo="file_2"))
         bot.handle_message(self.api, self.db, self.admin, message(42, "/done"))
+        bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:publish:{token}:both"))
         bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:previewdraft:{token}"))
         album = next(params for method, params in reversed(self.api.calls) if method == "sendMediaGroup")
         self.assertEqual([entry["media"] for entry in album["media"]], ["file_1", "file_2"])
