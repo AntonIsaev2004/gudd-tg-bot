@@ -203,6 +203,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(created.price, "95 тыс.")
         self.assertEqual(created.sale_price, "11 млн.")
         self.assertEqual(created.photos, ("file_1", "file_2"))
+        for mode in ("rent", "sale"):
+            bot.handle_callback(self.api, self.db, self.admin, callback(100, f"show:{mode}:{item_id}"))
+            caption = next(params for method, params in reversed(self.api.calls)
+                           if method == "sendMediaGroup")["media"][0]["caption"]
+            self.assertIn("\n\nКороткий текст\n\nПодробное описание", caption)
         bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:addphoto:{item_id}"))
         bot.handle_message(self.api, self.db, self.admin, message(42, photo="file_3"))
         bot.handle_message(self.api, self.db, self.admin, message(42, "/done"))
@@ -225,7 +230,7 @@ class WorkflowTests(unittest.TestCase):
         for answer in (
             "Тестовый офис", "95000", "11000000", "75", "Казань",
             "Кнопка аренды черновика", "Кнопка продажи черновика", "Офис",
-            "Короткий текст", "Подробное описание", "Парковка",
+            "Короткий <текст> & условия", "Подробное описание", "Парковка",
         ):
             bot.handle_message(self.api, self.db, self.admin, message(42, answer))
         bot.handle_message(self.api, self.db, self.admin, message(42, photo="file_1"))
@@ -234,11 +239,13 @@ class WorkflowTests(unittest.TestCase):
         first_preview = next(params for method, params in reversed(self.api.calls) if method == "sendPhoto")
         self.assertEqual(first_preview["photo"], "file_1")
         self.assertIn("Тестовый офис", first_preview["caption"])
+        self.assertIn("\n\nКороткий &lt;текст&gt; &amp; условия\n\nПодробное описание", first_preview["caption"])
         self.assertEqual(len(self.db.list_properties()), 2)
         self.assertEqual(self.admin.states[42].photos, ["file_1"])
         bot.handle_callback(self.api, self.db, self.admin, callback(42, f"adm:previewdraft:{token}:sale"))
         sale_preview = next(params for method, params in reversed(self.api.calls) if method == "sendPhoto")
         self.assertIn("Продажа: 11 000 000 ₽", sale_preview["caption"])
+        self.assertIn("Короткий &lt;текст&gt; &amp; условия", sale_preview["caption"])
         self.assertEqual(len(self.db.list_properties()), 2)
 
         bot.handle_message(self.api, self.db, self.admin, message(42, photo="file_2"))

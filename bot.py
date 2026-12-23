@@ -187,9 +187,10 @@ def detail_caption(item: Property, photo_unavailable: bool = False, *, mode: str
         "",
         f"📍 {html.escape(item.location)}",
         f"📐 {format_area(item.area)} м²" + (f"  ·  🏢 {html.escape(item.rooms)}" if item.rooms else ""),
-        "",
-        html.escape(item.description),
     ]
+    if item.teaser:
+        lines.extend(("", html.escape(item.teaser)))
+    lines.extend(("", html.escape(item.description)))
     if item.title:
         lines.insert(0, f"<b>{html.escape(item.title)}</b>")
     if item.features:

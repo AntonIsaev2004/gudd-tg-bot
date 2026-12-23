@@ -235,6 +235,8 @@ class CardHeaderTests(unittest.TestCase):
 
     def test_long_card_keeps_complete_text_in_one_description_after_photos(self):
         self.db.update_property(self.first, "description", "Подробное описание. " * 40)
+        teaser = "Коротко: готовый арендный бизнес."
+        self.db.update_property(self.first, "teaser", teaser)
         header = CardHeader("Шапка " + "контакт " * 25)
         item = self.db.get_property(self.first)
         expected = bot.detail_caption(item, header=header)
@@ -244,6 +246,8 @@ class CardHeaderTests(unittest.TestCase):
         descriptions = [params for method, params in self.api.calls if method == "sendMessage"]
         self.assertEqual(len(descriptions), 1)
         self.assertEqual(descriptions[0]["text"], expected)
+        self.assertEqual(descriptions[0]["text"].count(teaser), 1)
+        self.assertIn(teaser + "\n\nПодробное описание.", descriptions[0]["text"])
         self.assertEqual(len(sent), 3)
 
 
